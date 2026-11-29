@@ -1,6 +1,8 @@
 # gov-app-sentiment-analysis
 Analisis sentimen ulasan pengguna aplikasi mobileJKN dari dataset IGAR (Indonesian Government App Review), per versi rilis dan per waktu, beserta dasbor Streamlit (SentimJKN).
 
+Dasbor daring: https://app-gov-sentiment-analysis-4cksaibcskj9omq2vcrdsc.streamlit.app/
+
 ## Tujuan
 - RQ1: memeriksa keselarasan label rating (`labelScoreBase`) dengan sentimen isi teks, dibandingkan dengan label VADER dan anotasi manual dua anotator.
 - Membandingkan model teks klasik (TF-IDF + Logistic Regression, LinearSVC, Naive Bayes) dan ablasi penyeimbangan kelas.
