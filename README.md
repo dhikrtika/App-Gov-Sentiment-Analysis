@@ -1,85 +1,63 @@
-# gov-app-sentiment-analysis
-Analisis sentimen ulasan pengguna aplikasi mobileJKN dari dataset IGAR (Indonesian Government App Review), per versi rilis dan per waktu, beserta dasbor Streamlit (SentimJKN).
+# SentimJKN: Do star ratings match what users actually write?
 
-Dasbor daring: https://app-gov-sentiment-analysis-4cksaibcskj9omq2vcrdsc.streamlit.app/
+Sentiment analysis of **122K user reviews of mobileJKN**, Indonesia's national health-insurance app (June 2016 to November 2021). The project checks whether a review's star rating agrees with the sentiment of its text, compares classic text-classification models, and tracks how sentiment changes across app versions and years.
 
-## Tujuan
-- RQ1: memeriksa keselarasan label rating (`labelScoreBase`) dengan sentimen isi teks, dibandingkan dengan label VADER dan anotasi manual dua anotator.
-- Membandingkan model teks klasik (TF-IDF + Logistic Regression, LinearSVC, Naive Bayes) dan ablasi penyeimbangan kelas.
-- RQ2 dan RQ3: tren sentimen teks dan rating per versi aplikasi dan per tahun/kuartal, dengan uji antar-versi berurutan.
-- Menyajikan hasil di dasbor yang hanya membaca keluaran skrip.
+**Live dashboard:** https://app-gov-sentiment-analysis-4cksaibcskj9omq2vcrdsc.streamlit.app/
 
-## Struktur
-```
-src/config.py          seed, jalur data, ambang, nama kolom (satu sumber parameter)
-src/eda.py             statistik data mentah mobileJKN
-src/preprocess.py      pembersihan teks dan split latih/uji berkelompok menurut teks bersih
-src/label_check.py     rating vs VADER, sampel anotasi (tahap A), kappa anotasi (tahap B)
-src/train_eval.py      perbandingan model, ablasi, model utama
-src/version_trend.py   out-of-fold prediction teks, syarat sah seri teks, tren dan uji per versi/tahun
-app/streamlit_app.py   dasbor SentimJKN
-data/raw/              dataset IGAR (tidak di-push)
-data/processed/        mobilejkn_clean.csv dan mobilejkn_text_pred.csv (di-push, dibaca dasbor); berkas split (tidak di-push)
-models/                model utama .joblib (tidak di-push)
-reports/               semua tabel dan gambar keluaran skrip
-```
+![Rating vs text sentiment over time](reports/trend_text_vs_rating.png)
+
+## Key findings
+
+| Question | Result |
+|---|---|
+| Do two humans agree on a review's sentiment? | Yes. Cohen's κ = 0.74 between annotators on 400 hand-labelled reviews. |
+| Do star ratings match the human-labelled sentiment? | Only moderately. κ = 0.37 overall. |
+| Does the English lexicon VADER work on Indonesian reviews? | Poorly. κ = 0.18 against the human labels. |
+| Best text classifier | TF-IDF + Logistic Regression: macro-F1 **0.66** (5-fold CV) vs **0.23** for a majority-class baseline. Test set: accuracy 0.81, macro-F1 0.65. |
+
+Model comparison (5-fold cross-validation, class-balanced where noted):
+
+| Model | Macro-F1 | Accuracy |
+|---|---|---|
+| Majority-class baseline | 0.233 | 0.538 |
+| **TF-IDF + Logistic Regression (balanced)** | **0.660** | 0.816 |
+| TF-IDF + LinearSVC (balanced) | 0.648 | 0.842 |
+| TF-IDF + Complement Naive Bayes | 0.614 | 0.850 |
+| TF-IDF + Multinomial Naive Bayes | 0.596 | 0.862 |
+
+The model was chosen on macro-F1, not accuracy, because the classes are imbalanced (54% positive, 39% negative, 7% neutral).
 
 ## Data
-Dataset: Isnan, Mahmud; Pardamean, Bens (2025), "IGAR: Indonesian Government App Review Dataset", Mendeley Data, doi: 10.17632/7zryc6k76z.3 (tautan DOI: https://doi.org/10.17632/7zryc6k76z.3). Sitasi ini disalin dari README dataset; di sana tertulis "V2" padahal akhiran DOI ".3".
 
-Dasbor dapat dijalankan tanpa dataset asli, karena hanya membaca `data/processed/mobilejkn_clean.csv`, `data/processed/mobilejkn_text_pred.csv`, dan `reports/`, yang ikut di repo ini. Dataset asli (di bawah) hanya diperlukan untuk menjalankan ulang skrip di `src/` dari data mentah. Dataset asli tidak disertakan: unduh lalu letakkan foldernya sehingga berkas berikut ada:
-```
-data/raw/IGAR Indonesian Government App Review Dataset/Rating_labeled.csv
-data/raw/IGAR Indonesian Government App Review Dataset/VADER_labeled.csv
-```
+[IGAR: Indonesian Government App Review Dataset](https://doi.org/10.17632/7zryc6k76z.3) (Isnan & Pardamean, 2025, Mendeley Data). I used the mobileJKN subset: 122,099 reviews after removing empty and duplicate rows, covering 46 app versions. Training labels come from the star rating (1-2 = negative, 3 = neutral, 4-5 = positive).
 
-Opsional (disediakan sendiri, tidak termasuk repo, dan tidak dipakai pada hasil di `reports/`):
-- `data/raw/kamus_slang.csv`: kamus slang, CSV dua kolom (slang, baku) dengan header; dipakai hanya dengan `--normalize-slang`.
-- `data/raw/stopwords_id.txt`: daftar stopword, satu kata per baris. Kata negasi (tidak, bukan, belum, tak, jangan, gak, ga, nggak, kurang) tidak pernah dibuang. Jika berkas tidak ada, stopword removal dilewati.
+## What I built
 
-## Instalasi
-Diuji dengan Python 3.13.
-```
+1. **EDA** (`src/eda.py`): label distribution, reviews per version, data quality checks.
+2. **Preprocessing** (`src/preprocess.py`): text cleaning and a train/test split grouped by cleaned text, so duplicate reviews can't leak across the split.
+3. **Label validation** (`src/label_check.py`): rating vs VADER vs manual annotation, with Cohen's κ. Annotated two of my classmate.
+4. **Model comparison** (`src/train_eval.py`): four classifiers, a class-balancing ablation, and a paired t-test across CV folds.
+5. **Version and time trends** (`src/version_trend.py`): out-of-fold text predictions, sentiment per app version and per year, and tests between consecutive versions.
+6. **Dashboard** (`app/streamlit_app.py`): Streamlit app that only reads the saved outputs.
+
+## Limitations
+
+- **Neutral reviews are hard.** Recall for the Neutral class is only about 0.29 on the test set. Neutral is just 7% of the data.
+- **Training labels come from star ratings,** which my own annotation shows only partly match the text.
+- **Trends are associations, not causes.** A sentiment change between versions doesn't prove the update caused it.
+- Stopword removal and slang normalisation are implemented as options but not used in the reported results.
+- Reviews without an app version (about 17%) are excluded from the per-version analysis.
+
+## Run it
+
+```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/streamlit run app/streamlit_app.py     # dashboard runs without the raw dataset
 ```
 
-## Urutan menjalankan (dari akar repo)
-```
-.venv/bin/python src/eda.py
-.venv/bin/python src/preprocess.py
-.venv/bin/python src/label_check.py
-.venv/bin/python src/train_eval.py
-.venv/bin/python src/version_trend.py
-```
-Urutan ini wajib: tiap skrip membaca keluaran skrip sebelumnya. Semua parameter (seed 42, jalur, ambang, ukuran uji, jumlah lipat) ada di `src/config.py`. `train_eval.py` dan `version_trend.py` adalah langkah terlama (beberapa menit).
+To rerun the whole pipeline, download the IGAR dataset into `data/raw/` and run, in order: `eda.py`, `preprocess.py`, `label_check.py`, `train_eval.py`, `version_trend.py` (all in `src/`). Settings (seed 42, paths, thresholds) are in `src/config.py`.
 
-### Anotasi manual dan `label_check.py`
-Anotasi dikerjakan manual oleh dua anggota tim, bukan oleh skrip:
-1. Jalankan pertama `label_check.py` (tahap A) membuat `reports/annotation_sample.csv` (400 ulasan dari split uji, kolom anotator kosong, tanpa rating, VADER, maupun bagian) dan `reports/annotation_key.csv` (kunci bagian, rating, VADER).
-2. Dua anotator mengisi `anotator_1` dan `anotator_2` secara independen (Positive, Neutral, Negative). Baris yang berbeda didiskusikan dan kolom `final` diisi; `final` boleh kosong bila kedua anotator sama. Berkas terisi disimpan di jalur yang sama.
-3. Jalankan ulang `label_check.py`: tahap B menghitung kappa ke `reports/agreement_kappa.csv`. Berkas anotasi yang sudah terisi tidak ditimpa; skrip hanya memeriksa bahwa id barisnya sama dengan sampel yang dibangun ulang dan berhenti bila berbeda.
+## Author
 
-## Letak keluaran
-| Skrip | Keluaran |
-|---|---|
-| `eda.py` | `reports/eda_summary.csv`, `reports/label_distribution.png`, `reports/reviews_per_version.png` |
-| `preprocess.py` | `data/processed/mobilejkn_clean.csv`, `split_train.csv`, `split_test.csv`; `reports/split_check.csv` |
-| `label_check.py` | `reports/rating_vs_vader.csv`, `annotation_sample.csv`, `annotation_key.csv`, `agreement_kappa.csv` |
-| `train_eval.py` | `reports/model_comparison.csv`, `per_class_metrics.csv`, `confusion_matrix.png`, `ablation.csv`; `models/tfidf_lr_balanced.joblib` |
-| `version_trend.py` | `reports/trend_by_version.csv`, `trend_by_year.csv`, `trend_text_vs_rating.png`, `version_tests.csv`, `validity_check.csv`; `data/processed/mobilejkn_text_pred.csv` |
-
-## Menjalankan aplikasi
-Setelah kelima skrip selesai:
-```
-.venv/bin/streamlit run app/streamlit_app.py
-```
-Aplikasi hanya membaca `data/processed/` dan `reports/`; tidak melatih model dan tidak menampilkan identitas pengguna.
-
-## Batas cakupan
-- Hanya ulasan aplikasi mobileJKN dari dataset IGAR; tidak ada pengambilan data baru.
-- Label latih model adalah label rating (`labelScoreBase`), bukan label teks. VADER adalah leksikon bahasa Inggris dan hanya menjadi pembanding.
-- Stopword removal dan normalisasi slang tidak aktif pada hasil di `reports/` karena kamus tidak disediakan; ablasi slang tidak dikerjakan.
-- Analisis aspek (F-08 di laporan awal) dan uji kuantitatif kata kunci per versi (F-06) tidak dikerjakan.
-- Baris tanpa `appVersion` tidak masuk analisis per versi (tetap masuk analisis per tahun dan kuartal). Ulasan bisa menyasar versi lama, dan urutan versi memakai urutan angka, bukan tanggal rilis.
-- Hasil tren adalah asosiasi, bukan hubungan sebab akibat. Angka hasil hanya dibaca dari `reports/`.
+Dhika Artika.
