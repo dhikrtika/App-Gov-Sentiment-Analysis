@@ -3,6 +3,7 @@
 Hanya membaca hasil skrip di src/ (tidak melatih model):
 - data/processed/mobilejkn_clean.csv dan mobilejkn_text_pred.csv
 - reports/*.csv dan *.png
+- models/tfidf_lr_balanced.joblib (tab Coba Prediksi: memprediksi teks masukan pengguna)
 
 Bila filter waktu dan versi bawaan, tabel tren diambil dari reports/; bila filter diubah,
 angka dihitung ulang dengan cara yang sama (proporsi dan interval Wilson).
@@ -10,6 +11,7 @@ Tidak ada nama atau id pengguna yang ditampilkan atau diekspor.
 
 Jalankan dari akar repo: streamlit run app/streamlit_app.py
 """
+import io
 import re
 import sys
 from pathlib import Path
@@ -24,6 +26,7 @@ from sklearn.feature_extraction.text import CountVectorizer
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 import config as C  # noqa: E402
+from preprocess import clean_text  # noqa: E402
 
 st.set_page_config(page_title="SentimJKN", page_icon=":bar_chart:", layout="wide")
 
@@ -117,6 +120,54 @@ def laporan(kunci):
     if not path.exists():
         return None
     return baca_csv(str(path), mtime(path))
+
+
+@st.cache_resource(show_spinner="Memuat model ...")
+def muat_model(_mtime):
+    """Model utama hasil train_eval.py (Pipeline TF-IDF + LR); None bila berkas belum ada."""
+    if not C.MAIN_MODEL_PATH.exists():
+        return None
+    import joblib
+    return joblib.load(C.MAIN_MODEL_PATH)
+
+
+def prediksi_teks(model, teks):
+    """Bersihkan teks seperti preprocess.py (tanpa slang/stopword, sama dengan data latih), lalu prediksi.
+    Teks yang kosong setelah dibersihkan tidak diprediksi (label None)."""
+    bersih = pd.Series([clean_text(t) for t in teks], dtype=str)
+    ada = bersih.str.len() > 0
+    label = pd.Series([None] * len(bersih), dtype=object)
+    proba = pd.DataFrame(np.nan, index=bersih.index, columns=list(model.classes_))
+    if ada.any():
+        label[ada] = model.predict(bersih[ada])
+        proba.loc[ada] = model.predict_proba(bersih[ada])
+    return bersih, label, proba
+
+
+def baca_unggahan(raw):
+    """Baca CSV unggahan: UTF-8 (dengan/tanpa BOM), cadangan latin-1; pemisah dari baris header
+    (koma, titik koma, tab, atau garis tegak; tanpa pemisah = satu kolom)."""
+    try:
+        teks = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        teks = raw.decode("latin-1")
+    header = teks.split("\n", 1)[0]
+    sep = max([",", ";", "\t", "|"], key=header.count)
+    return pd.read_csv(io.StringIO(teks), dtype=str, keep_default_na=False, sep=sep)
+
+
+def kata_berpengaruh(model, bersih, kelas, n=8):
+    """Kontribusi tiap kata/frasa terhadap skor kelas = nilai TF-IDF x koefisien LR kelas itu."""
+    vec, clf = model.named_steps["tfidf"], model.named_steps["clf"]
+    x = vec.transform([bersih])
+    idx = x.indices
+    if len(idx) == 0:
+        return pd.DataFrame(columns=["kata/frasa", "kontribusi"])
+    koef = clf.coef_[list(clf.classes_).index(kelas)]
+    nama = vec.get_feature_names_out()
+    kontrib = x.data * koef[idx]
+    t = pd.DataFrame({"kata/frasa": nama[idx], "kontribusi": kontrib})
+    return t.sort_values("kontribusi", ascending=False).head(n)
 
 
 @st.cache_data(show_spinner="Memuat data ulasan ...")
@@ -516,10 +567,10 @@ with EKSPOR_HEADER, st.popover("Ekspor Hasil", icon=":material/download:", type=
 
 # Tab
 st.write("")
-tab_versi, tab_kata, tab_detail, tab_validasi, tab_model, tab_korpus = st.tabs([
+tab_versi, tab_kata, tab_detail, tab_validasi, tab_model, tab_coba, tab_korpus = st.tabs([
     ":material/verified: Analisis Versi", ":material/key: Kata Kunci / Topik", ":material/rate_review: Detail Ulasan",
     ":material/fact_check: Validasi Label", ":material/model_training: Model Klasifikasi",
-    ":material/dataset: Korpus dan Metode"])
+    ":material/edit_note: Coba Prediksi", ":material/dataset: Korpus dan Metode"])
 
 # --- Analisis Versi ---
 with tab_versi:
@@ -875,6 +926,106 @@ with tab_model:
             st.image(str(GAMBAR["cm"]))
         else:
             st.info(f"`reports/{GAMBAR['cm'].name}` belum ada; jalankan `.venv/bin/python src/train_eval.py`.")
+
+# --- Coba Prediksi (input pengguna) ---
+BATAS_UNGGAH = 50_000
+with tab_coba:
+    st.markdown("**Coba prediksi sentimen ulasan baru** · model utama TF-IDF + Logistic Regression (class_weight=balanced)")
+    MODEL = muat_model(mtime(C.MAIN_MODEL_PATH))
+    if MODEL is None:
+        st.info(f"`{C.MAIN_MODEL_PATH.relative_to(ROOT)}` belum ada; jalankan `.venv/bin/python src/train_eval.py`.")
+    else:
+        if MC is not None and (MC["model"] == C.MAIN_MODEL).any():
+            mu = MC[MC["model"] == C.MAIN_MODEL].iloc[0]
+            st.caption(f"Model dilatih dari label rating (labelScoreBase), bukan label isi teks. Pada data uji: "
+                       f"Macro-F1 {desimal(mu['uji_macro_f1'])}, recall Netral {desimal(mu['uji_recall_Neutral'])}; "
+                       "prediksi Netral tidak boleh dibaca kuat. Teks masukan tidak disimpan.")
+        else:
+            st.caption("Model dilatih dari label rating (labelScoreBase), bukan label isi teks. Teks masukan tidak disimpan.")
+
+        with st.container(border=True):
+            st.markdown("**Ketik satu ulasan**")
+            with st.form("form_coba"):
+                teks_masuk = st.text_area("Ulasan (Bahasa Indonesia)", height=110, max_chars=5000,
+                                          placeholder="mis. aplikasinya sering error saat login, tolong diperbaiki")
+                kirim = st.form_submit_button("Prediksi", icon=":material/play_arrow:")
+            if kirim:
+                if not teks_masuk.strip():
+                    st.warning("Ulasan masih kosong.")
+                else:
+                    bersih, label, proba = prediksi_teks(MODEL, [teks_masuk])
+                    if label[0] is None:
+                        st.warning("Setelah dibersihkan (huruf kecil, tanpa URL, angka, tanda baca, dan emoji) "
+                                   "tidak ada kata yang tersisa, sehingga ulasan ini tidak dapat diprediksi.")
+                    else:
+                        kls = label[0]
+                        p1, p2 = st.columns([1, 1.6])
+                        with p1:
+                            st.metric("Prediksi sentimen", KELAS_ID[kls], border=True, help="Kelas dengan peluang tertinggi")
+                            st.caption(f"Teks bersih: `{bersih[0]}`")
+                        with p2:
+                            pt = pd.DataFrame({"Sentimen": [KELAS_ID[k] for k in MODEL.classes_],
+                                               "Peluang": proba.iloc[0].to_numpy()})
+                            st.altair_chart(alt.Chart(pt).mark_bar().encode(
+                                x=alt.X("Peluang:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+                                y=alt.Y("Sentimen:N", sort=[KELAS_ID[k] for k in URUT_TAMPIL], title=None),
+                                color=alt.Color("Sentimen:N", scale=SKALA_WARNA, legend=None),
+                                tooltip=["Sentimen", alt.Tooltip("Peluang:Q", format=".1%")]).properties(height=130),
+                                width="stretch")
+                        kb = kata_berpengaruh(MODEL, bersih[0], kls)
+                        kb = kb[kb["kontribusi"] > 0]
+                        if len(kb):
+                            st.markdown(f"Kata/frasa yang paling mendorong prediksi **{KELAS_ID[kls]}**")
+                            st.dataframe(kb, hide_index=True, column_config={
+                                "kontribusi": st.column_config.NumberColumn(format="%.3f")})
+                            st.caption("Kontribusi = nilai TF-IDF kata dalam ulasan x koefisien Logistic Regression "
+                                       "untuk kelas itu. Kata yang tidak ada di kosakata latih diabaikan model.")
+                        else:
+                            st.caption("Tidak ada kata dari kosakata latih yang mendorong kelas ini; "
+                                       "prediksi terutama berasal dari intersep model.")
+
+        with st.container(border=True):
+            st.markdown("**Unggah banyak ulasan (CSV)**")
+            berkas = st.file_uploader("Berkas CSV dengan satu kolom berisi teks ulasan", type=["csv"])
+            if berkas is not None:
+                try:
+                    up = baca_unggahan(berkas.getvalue())
+                except Exception as e:  # berkas rusak atau bukan CSV
+                    up = None
+                    st.error(f"Berkas tidak dapat dibaca sebagai CSV: {e}")
+                if up is not None and up.empty:
+                    st.warning("Berkas tidak berisi baris data.")
+                elif up is not None:
+                    kolom = list(up.columns)
+                    bawaan = kolom.index(C.COL_TEXT) if C.COL_TEXT in kolom else 0
+                    kol = st.selectbox("Kolom teks ulasan", kolom, index=bawaan)
+                    if len(up) > BATAS_UNGGAH:
+                        st.warning(f"Berkas berisi {angka(len(up))} baris; hanya {angka(BATAS_UNGGAH)} baris "
+                                   "pertama yang diprediksi.")
+                        up = up.head(BATAS_UNGGAH)
+                    bersih, label, proba = prediksi_teks(MODEL, up[kol].tolist())
+                    hasil = pd.DataFrame({
+                        "ulasan": up[kol].to_numpy(),
+                        "teks_bersih": bersih.to_numpy(),
+                        "prediksi": label.map(lambda k: KELAS_ID.get(k, "tidak diprediksi (teks kosong)")).to_numpy()})
+                    for k in MODEL.classes_:
+                        hasil[f"peluang_{KELAS_ID[k]}"] = proba[k].round(4).to_numpy()
+                    n_pred = int(label.notna().sum())
+                    st.markdown(f"{angka(len(hasil))} baris dibaca, {angka(n_pred)} diprediksi, "
+                                f"{angka(len(hasil) - n_pred)} kosong setelah dibersihkan.")
+                    if n_pred:
+                        dist = (label.dropna().map(KELAS_ID).value_counts()
+                                .reindex([KELAS_ID[k] for k in URUT_TAMPIL], fill_value=0))
+                        kartu = st.columns(3)
+                        for c, (nama, jml) in zip(kartu, dist.items()):
+                            c.metric(nama, f"{angka(jml)}  ({pct(jml / n_pred)})", border=True)
+                    st.dataframe(hasil, hide_index=True, column_config={
+                        f"peluang_{KELAS_ID[k]}": st.column_config.NumberColumn(format="%.4f")
+                        for k in MODEL.classes_})
+                    st.download_button("Unduh hasil prediksi (CSV)", csv_bytes(hasil), "sentimjkn_prediksi_unggahan.csv",
+                                       "text/csv", icon=":material/download:")
+            st.caption(f"Pemisah kolom dikenali otomatis; kolom bernama `{C.COL_TEXT}` dipilih otomatis bila ada. "
+                       f"Maksimal {angka(BATAS_UNGGAH)} baris. Berkas hanya diproses di memori dan tidak disimpan.")
 
 # --- Korpus dan Metode ---
 with tab_korpus:

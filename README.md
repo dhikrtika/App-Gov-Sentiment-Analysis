@@ -38,7 +38,8 @@ The model was chosen on macro-F1, not accuracy, because the classes are imbalanc
 3. **Label validation** (`src/label_check.py`): rating vs VADER vs manual annotation, with Cohen's κ. Annotated two of my classmate.
 4. **Model comparison** (`src/train_eval.py`): four classifiers, a class-balancing ablation, and a paired t-test across CV folds.
 5. **Version and time trends** (`src/version_trend.py`): out-of-fold text predictions, sentiment per app version and per year, and tests between consecutive versions.
-6. **Dashboard** (`app/streamlit_app.py`): Streamlit app that only reads the saved outputs.
+6. **Dashboard** (`app/streamlit_app.py`): Streamlit app that only reads the saved outputs and the saved model (`models/tfidf_lr_balanced.joblib`); it never retrains.
+7. **Try it yourself** (dashboard tab *Coba Prediksi*): type a review, or upload a CSV of reviews (up to 50,000 rows), and the main model predicts Positive / Neutral / Negative with class probabilities and the words that pushed the prediction. Input is cleaned with the same `clean_text` as the training data and is not stored.
 
 ## Limitations
 
